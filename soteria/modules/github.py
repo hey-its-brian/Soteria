@@ -19,7 +19,8 @@ class GitHub(Module):
     keep_count = 4
     fields = [
         Field("token", "Access token", "password", required=True,
-              help="github.com > Settings > Developer settings > Fine-grained tokens. Give it all repositories, with read-only Contents, Issues, Pull requests and Metadata."),
+              help="github.com > Settings > Developer settings > Fine-grained tokens. "
+                   "Give it all repositories, with read-only Contents, Issues, Pull requests and Metadata."),
         Field("forks", "Include forks", "bool", False),
         Field("archived", "Include archived repositories", "bool", True),
         Field("issues", "Include issues and pull requests", "bool", True),

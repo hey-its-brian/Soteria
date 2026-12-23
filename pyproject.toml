@@ -26,3 +26,6 @@ select = ["E", "F", "I", "UP"]
 testpaths = ["tests"]
 markers = ["live: needs real services, see tests/live/README.md"]
 addopts = "-m 'not live'"
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["E501"]

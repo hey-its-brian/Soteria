@@ -21,6 +21,10 @@ def explain(e: Exception, what: str) -> str:
         return f"{what} uses a certificate that is not trusted. If it is self-signed, turn off 'Check certificate'."
     if isinstance(e, (httpx.TimeoutException, TimeoutError)):
         return f"{what} did not answer in time"
+    if "Connection refused" in text:
+        return f"{what} refused the connection. Check the address and port, and that it is running."
+    if any(s in text for s in ("Name or service not known", "No address associated", "name resolution")):
+        return f"The name in the address for {what} was not found. Try its IP address."
     if isinstance(e, (httpx.ConnectError, OSError)):
         return f"Could not connect to {what}: {text or type(e).__name__}"
     return f"{what}: {text or type(e).__name__}"

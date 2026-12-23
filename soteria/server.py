@@ -23,6 +23,7 @@ WEB = Path(__file__).parent / "web"
 COOKIE = "soteria"
 SESSION_DAYS = 30
 MIN_PASSWORD = 8
+SYSTEM_FOLDERS = set("app bin boot dev etc home lib lib64 media opt proc root run sbin srv sys tmp usr var".split())
 
 
 def create(app_: App) -> FastAPI:
@@ -140,7 +141,8 @@ def create(app_: App) -> FastAPI:
     def view_system(sid: str) -> dict:
         m, s, now = core.modules[sid], core.system(sid), time.time()
         kept = core.backups(sid)
-        last = db.one("SELECT * FROM runs WHERE system = ? AND status NOT IN ('queued','running') AND trigger != 'found' ORDER BY id DESC LIMIT 1", sid)
+        last = db.one("SELECT * FROM runs WHERE system = ? AND status NOT IN ('queued','running','cancelled') AND trigger != 'found' "
+                      "ORDER BY id DESC LIMIT 1", sid)
         active = db.one("SELECT * FROM runs WHERE system = ? AND status IN ('queued','running') ORDER BY id DESC LIMIT 1", sid)
         good = core.last_good(sid)
         missing = m.missing(core.config(sid))
@@ -154,14 +156,14 @@ def create(app_: App) -> FastAPI:
             state = "failed"
         elif core.overdue(s, now):
             state = "overdue"
-        elif good is None:
+        elif not kept:
             state = "waiting"
         else:
             state = "notice" if last and last["status"] == "notice" else "ok"
         return {
             "id": sid, "name": m.name, "icon": m.icon, "hotkey": m.hotkey, "about": m.about,
             "enabled": bool(s["enabled"]), "state": state, "missing": missing, "cron": s["cron"], "next_run": s["next_run"],
-            "last_good": good["finished"] if good else None, "last": view_run(last), "active": view_run(active),
+            "last_good": good["finished"] if good and kept else None, "last": view_run(last), "active": view_run(active),
             "step": core.step if active and active["id"] == core.current else "",
             "backups": len(kept), "size": sum(b["size"] for b in kept), "last_size": kept[0]["size"] if kept else 0,
         }
@@ -323,12 +325,12 @@ def create(app_: App) -> FastAPI:
     @api.post("/api/runs/{rid}/verify", dependencies=auth)
     def check(rid: int):
         r = backup(rid)
-        entries, problems = storage.verify(Path(r["root"]) / r["system"] / r["dir"])
+        _, problems = storage.verify(Path(r["root"]) / r["system"] / r["dir"])
         if problems:
             log.warning(f"The backup {r['dir']} is damaged: {'; '.join(problems)}", r["system"], rid)
             return {"ok": False, "message": "; ".join(problems)}
         log.info(f"Checked the backup {r['dir']}: every file is intact", r["system"], rid)
-        return {"ok": True, "message": f"Intact. {entries} entries read, all checksums match."}
+        return {"ok": True, "message": "Intact. All checksums match."}
 
     @api.delete("/api/runs/{rid}", dependencies=auth)
     def remove(rid: int):
@@ -473,8 +475,7 @@ def create(app_: App) -> FastAPI:
         except OSError as e:
             raise Problem(f"{p} cannot be opened: {e.strerror}") from None
         if p == Path("/"):
-            system = {"bin", "boot", "dev", "etc", "home", "lib", "lib64", "media", "opt", "proc", "root", "run", "sbin", "srv", "sys", "tmp", "usr", "var", "app"}
-            names = [n for n in names if n not in system]
+            names = [n for n in names if n not in SYSTEM_FOLDERS]
         return {"path": str(p), "parent": str(p.parent), "folders": names[:500], "writable": os.access(p, os.W_OK), "mounted": storage.is_mounted(p)}
 
     api.mount("/", StaticFiles(directory=WEB, html=True))

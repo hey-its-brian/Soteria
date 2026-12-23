@@ -40,6 +40,11 @@ class Obsidian(Module):
            --data-binary @"$f" http://user:pass@server:5984/obsidiandb/_bulk_docs > /dev/null
        done
 
+4. Put back who may use the database:
+
+       curl -X PUT -H 'Content-Type: application/json' --data-binary @security.json \\
+         http://user:pass@server:5984/obsidiandb/_security
+
 `local.json` holds LiveSync's encryption salt. Without it an encrypted vault cannot be read, so do not leave it out.
 """
 
@@ -85,11 +90,27 @@ class Obsidian(Module):
         return next((d.get("pbkdf2salt") or "" for d in local if d["_id"] == "_local/obsidian_livesync_sync_parameters"), "")
 
     def _pages(self, ctx, http, base):
-        args = {"include_docs": "true", "attachments": "true", "limit": PAGE}
+        """Every document with its revision history and unresolved conflicts, the way replication copies them."""
+        args = {"include_docs": "true", "conflicts": "true", "limit": PAGE}
         while True:
             ctx.check()
             rows = self._get(http, f"{base}/_all_docs", **args)["rows"]
-            yield [r["doc"] for r in rows if r.get("doc")]
+            want = [
+                {"id": r["id"], "rev": rev}
+                for r in rows if r.get("doc")
+                for rev in [r["doc"]["_rev"], *sorted(r["doc"].get("_conflicts", []))]
+            ]
+            winners = {(w["id"], w["rev"]) for w in want} - {
+                (r["id"], rev) for r in rows if r.get("doc") for rev in r["doc"].get("_conflicts", [])
+            }
+            if want:
+                r = http.post(f"{base}/_bulk_get", params={"revs": "true", "attachments": "true"}, json={"docs": want}, timeout=300)
+                if r.status_code != 200:
+                    raise Problem(f"CouchDB answered HTTP {r.status_code} while reading documents")
+                docs = [d["ok"] for item in r.json()["results"] for d in item["docs"] if "ok" in d]
+                if len(docs) != len(want):
+                    raise Problem(f"CouchDB returned {len(docs)} of {len(want)} documents")
+                yield [(d, (d["_id"], d["_rev"]) in winners) for d in docs]
             if len(rows) < PAGE:
                 return
             args |= {"startkey": json.dumps(rows[-1]["key"]), "skip": 1}
@@ -112,14 +133,14 @@ class Obsidian(Module):
                         batch, size = [], 0
 
                 for docs in self._pages(ctx, http, base):
-                    for doc in docs:
+                    for doc, current in docs:
                         raw = json.dumps(doc, ensure_ascii=False, separators=(",", ":")).encode("utf-8", "surrogatepass")
                         if size + len(raw) > BATCH_BYTES:
                             flush()
                         batch.append(raw)
                         size += len(raw)
                         total += 1
-                        if not ctx.cfg["notes"]:
+                        if not ctx.cfg["notes"] or not current:
                             continue
                         if doc.get("type") == "leaf":
                             index[doc["_id"]] = (chunks.tell(), len(raw))

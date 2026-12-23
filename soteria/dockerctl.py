@@ -22,13 +22,25 @@ def _share_path(path: str) -> str:
     return re.sub(r"^/mnt/[^/]+/", "/mnt/*/", path.rstrip("/"))
 
 
+def _own_id() -> str:
+    """This container's id, or its hostname if the id cannot be found."""
+    try:
+        with open("/proc/self/mountinfo") as f:
+            m = re.search(r"/containers/([0-9a-f]{64})/hostname", f.read())
+        if m:
+            return m.group(1)
+    except OSError:
+        pass
+    return socket.gethostname()
+
+
 def running() -> list[dict]:
     """Running containers: id, name, bind mounts, and whether it is Soteria."""
     with _client() as c:
         r = c.get("/containers/json")
         r.raise_for_status()
         out = []
-        me = socket.gethostname()
+        me = _own_id()
         for item in r.json():
             d = c.get(f"/containers/{item['Id']}/json")
             if d.status_code != 200:
@@ -37,7 +49,7 @@ def running() -> list[dict]:
             out.append({
                 "id": d["Id"],
                 "name": d["Name"].lstrip("/"),
-                "self": d["Id"].startswith(me) or d["Config"].get("Hostname") == me,
+                "self": d["Id"].startswith(me) or (len(me) != 64 and d["Config"].get("Hostname") == me),
                 "mounts": [(m["Source"], m["Destination"]) for m in d.get("Mounts", []) if m.get("Type") == "bind"],
             })
         return out

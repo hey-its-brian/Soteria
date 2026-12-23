@@ -1,0 +1,22 @@
+services:
+  soteria:
+    image: ghcr.io/hey-its-brian/soteria:latest
+    container_name: soteria
+    restart: unless-stopped
+    ports:
+      - "8484:8484"
+    environment:
+      TZ: America/New_York
+      PUID: 99 # owner of the backup files
+      PGID: 100
+    volumes:
+      - /mnt/user/appdata/soteria:/config
+      - /mnt/user/backups/soteria:/backups
+      # What to back up. Read-only, so Soteria cannot change any of it.
+      - /mnt/user/appdata:/sources/appdata:ro
+      - /boot:/sources/boot:ro
+      - /var/local/emhttp:/sources/emhttp:ro
+      - /etc/libvirt:/sources/libvirt:ro
+      # Only needed to stop containers while their appdata is copied.
+      # The Docker socket gives Soteria full control over Docker on this server.
+      # - /var/run/docker.sock:/var/run/docker.sock

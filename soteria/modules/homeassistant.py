@@ -5,6 +5,8 @@ import time
 from websockets.exceptions import WebSocketException
 from websockets.sync.client import connect
 
+from ..net import explain
+from ..storage import count
 from .base import Field, Module, Problem, client, download, folder
 
 API = {"source": "api"}
@@ -27,9 +29,9 @@ class _Socket:
                 tls.check_hostname, tls.verify_mode = False, ssl.CERT_NONE
         self.ctx, self.n = ctx, 0
         try:
-            self.ws = connect("ws" + url[4:] + "/api/websocket", ssl=tls, open_timeout=15, max_size=64 * 1024 * 1024)
+            self.ws = connect("ws" + url[4:] + "/api/websocket", ssl=tls, open_timeout=15, max_size=64 * 1024 * 1024, legacy=True)
         except (OSError, WebSocketException) as e:
-            raise Problem(f"Could not connect to Home Assistant: {e}") from None
+            raise Problem(explain(e, "Home Assistant")) from None
         self.version = json.loads(self.ws.recv(timeout=15)).get("ha_version", "?")
         self.ws.send(json.dumps({"type": "auth", "access_token": c["token"].strip()}))
         if json.loads(self.ws.recv(timeout=15)).get("type") != "auth_ok":
@@ -115,7 +117,7 @@ folder, and start it.
                 exclude += ["home-assistant_v2.db*"]
             with out.archive("homeassistant-config") as tar:
                 tar.add_tree(folder(c["path"]), exclude=exclude)
-            return f"Saved {tar.files} config files"
+            return f"Saved {count(tar.files, 'config file')}"
 
         with _Socket(ctx) as ha:
             agent = self._agent(ha)
@@ -128,7 +130,7 @@ folder, and start it.
             if agent == "hassio.local" and c["addons"]:
                 args |= {"include_all_addons": True, "include_folders": ["ssl", "addons/local"]}
             ha.call("backup/generate", timeout=300, **args)
-            made = self._wait(ctx, ha, name, before)
+            made = self._wait(ha, name, before)
         backup_id = made["backup_id"]
         try:
             with client(ctx, c["url"], c["verify"], headers={"Authorization": f"Bearer {c['token'].strip()}"}) as http:
@@ -143,10 +145,10 @@ folder, and start it.
         return f"Saved a full backup of Home Assistant {made.get('homeassistant_version') or ha.version}"
 
     @staticmethod
-    def _wait(ctx, ha, name, before, limit=3 * 3600):
+    def _wait(ha, name, before, limit=3 * 3600):
+        # Not cancellable: Home Assistant finishes the backup anyway, and it has to be removed there afterwards.
         end = time.monotonic() + limit
         while time.monotonic() < end:
-            ctx.check()
             time.sleep(2)
             info = ha.call("backup/info")
             if info["state"] != "idle":

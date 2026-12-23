@@ -19,8 +19,13 @@ def valid(expr: str) -> bool:
 
 
 def next_after(expr: str, ts: float) -> float:
-    start = datetime.fromtimestamp(ts, timezone())
-    return croniter(expr, start).get_next(datetime).timestamp()
+    tz = timezone()
+    it = croniter(expr, datetime.fromtimestamp(ts, tz))
+    found = it.get_next(datetime).timestamp()
+    # When clocks go back, 01:30 happens twice. A job at a fixed hour runs only the first time.
+    if expr.split()[1].isdigit() and datetime.fromtimestamp(found, tz).fold:
+        found = it.get_next(datetime).timestamp()
+    return found
 
 
 def upcoming(expr: str, ts: float, count: int = 3) -> list[float]:

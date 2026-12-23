@@ -76,6 +76,8 @@ class App:
             if f.key not in changes:
                 continue
             v = changes[f.key]
+            if f.type == "password" and not isinstance(v, str):
+                continue  # the page only knows whether a password is set
             if f.type == "bool":
                 v = bool(v)
             elif f.type == "number":
@@ -279,15 +281,17 @@ class App:
                 raise Problem(problem)
             out = storage.Writer(root, sid, self.db.get("compression", "gzip"), _RunLog(self.log, sid, rid), ctx.check)
             message = m.backup(ctx, out)
-            if not out.files:
+            if not out.saved:
                 raise Problem("Nothing was saved")
             if out.unreadable:
                 ctx.note(f"{len(out.unreadable)} files could not be read: {_some(out.unreadable)}")
+            if out.cut_short:
+                ctx.note(f"{len(out.cut_short)} files got shorter while being copied and are damaged in this backup: {_some(out.cut_short)}")
             if dbs := out.changed_databases:
                 ctx.note(f"{len(dbs)} database files changed while being copied and may not be usable: {_some(dbs)}. "
                          "Stopping containers during the backup avoids this.")
             last = self.db.one("SELECT * FROM runs WHERE system = ? AND status IN ('ok','notice') AND dir IS NOT NULL ORDER BY id DESC LIMIT 1", sid)
-            if s["skip_unchanged"] and last and last["root"] == str(root) and last["fingerprint"] == out.fingerprint and not ctx.notes:
+            if s["skip_unchanged"] and last and self._same(last, out) and not ctx.notes:
                 out.discard()
                 self._finish(rid, sid, "unchanged", "Nothing changed since the last backup, so no new copy was kept", started)
                 return
@@ -305,12 +309,16 @@ class App:
             if ctx.notes:
                 message += f". {ctx.notes[0]}" + (f" (and {len(ctx.notes) - 1} more, see the log)" if len(ctx.notes) > 1 else "")
             self._finish(rid, sid, status, message, started, root=str(root), dir=out.name, size=out.size,
-                         files=sum(a["files"] for a in out.artifacts), fingerprint=out.fingerprint)
+                         files=out.saved, fingerprint=out.fingerprint)
+            out = None  # from here on, no error may remove the finished backup
             self._write_restore(sid)
             self.prune(sid)
         except storage.Cancelled:
             self._drop(out)
-            self._finish(rid, sid, "cancelled", "Cancelled", started)
+            if self._stop.is_set():
+                self._finish(rid, sid, "failed", "Interrupted because Soteria was shut down", started)
+            else:
+                self._finish(rid, sid, "cancelled", "Cancelled", started)
         except Problem as e:
             self._drop(out)
             self._finish(rid, sid, "failed", str(e), started)
@@ -320,6 +328,12 @@ class App:
         except Exception as e:
             self._drop(out)
             self._finish(rid, sid, "failed", f"Unexpected error: {type(e).__name__}: {e}", started)
+
+    @staticmethod
+    def _same(last: dict, out: storage.Writer) -> bool:
+        """The last backup holds the same content and is still on disk."""
+        folder = Path(last["root"]) / last["system"] / last["dir"]
+        return last["root"] == str(out.root) and last["fingerprint"] == out.fingerprint and storage.read_manifest(folder) is not None
 
     @staticmethod
     def _drop(out) -> None:
@@ -375,7 +389,7 @@ class App:
             if not path.exists() or path.read_text() != text:
                 path.write_text(text)
                 storage.own(path)
-        except OSError as e:
+        except (OSError, ValueError) as e:
             self.log.debug(f"Could not write {path}: {e}", sid)
 
     # ---- Retention ---------------------------------------------------------
@@ -387,22 +401,32 @@ class App:
         )
 
     def expired(self, sid: str, now: float) -> list[dict]:
-        """Which backups the retention rule no longer keeps. Never the newest one."""
+        """Which backups the retention rule no longer keeps.
+
+        The newest one always stays, and so does the newest one without a
+        notice: a string of incomplete backups must not push out the last
+        complete one.
+        """
         s, kept = self.system(sid), self.backups(sid)
+        safe = {b["id"] for b in kept[:1]} | {b["id"] for b in [b for b in kept if b["status"] == "ok"][:1]}
         if s["keep_mode"] == "days":
-            return [b for b in kept[1:] if b["finished"] < now - s["keep_days"] * 86400]
-        return kept[max(1, s["keep_count"]):]
+            old = [b for b in kept if b["finished"] < now - s["keep_days"] * 86400]
+        else:
+            old = kept[max(1, s["keep_count"]):]
+        return [b for b in old if b["id"] not in safe]
 
     def prune(self, sid: str) -> None:
         for b in self.expired(sid, time.time()):
             try:
                 self.delete(b)
                 self.log.debug(f"Retention removed the backup {b['dir']}", sid)
-            except OSError as e:
-                self.log.warning(f"The old backup {b['dir']} could not be removed: {e.strerror}", sid)
+            except (OSError, Problem) as e:
+                self.log.warning(f"The old backup {b['dir']} could not be removed: {e}", sid)
 
     def delete(self, b: dict) -> None:
-        storage.delete_backup(Path(b["root"]), b["system"], b["dir"])
+        folder = Path(b["root"]) / b["system"] / b["dir"]
+        if not storage.delete_backup(Path(b["root"]), b["system"], b["dir"]) and os.path.lexists(folder):
+            raise Problem(f"{folder} does not look like a finished backup, so it was not deleted. Remove it by hand.")
         self.db.update("runs", "id", b["id"], dir=None)
 
     def scan(self) -> int:

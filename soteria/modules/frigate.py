@@ -1,5 +1,6 @@
 import json
 
+from ..storage import count
 from .base import Field, Module, Problem, client, folder
 
 API = {"source": "api"}
@@ -76,7 +77,7 @@ Values written as `{FRIGATE_...}` come from the container's environment, not fro
                 exclude += ["frigate.db*"]
             with out.archive("frigate") as tar:
                 tar.add_tree(root, exclude=exclude)
-            return f"Saved {tar.files} config files"
+            return f"Saved {count(tar.files, 'config file')}"
         text, version = self._fetch(ctx)
         out.info["frigate_version"] = version
         with out.archive("frigate") as tar:

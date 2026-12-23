@@ -2,6 +2,7 @@ import configparser
 import contextlib
 
 from .. import dockerctl
+from ..storage import count
 from .base import Field, Module, Problem, folder
 
 
@@ -105,6 +106,7 @@ The container settings themselves (ports, paths, variables) are in the **Unraid 
             if base is None:
                 raise Problem("Soteria could not work out where the appdata folder is on the host. Nothing was stopped or copied.")
         exclude = self._lines(ctx.cfg["exclude"])
+        names = [n for n in names if (root / n).resolve() != out.root.resolve()]
         for i, name in enumerate(names, 1):
             ctx.check()
             ctx.app.progress(ctx.run_id, f"{name} ({i} of {len(names)})")
@@ -112,7 +114,7 @@ The container settings themselves (ports, paths, variables) are in the **Unraid 
                 with out.archive(name) as tar:
                     tar.add_file(root / name, name)
                     tar.add_tree(root / name, prefix=f"{name}/", exclude=_below(exclude, name), skip_paths=[out.root])
-            ctx.debug(f"{name}: {tar.files} files")
+            ctx.debug(f"{name}: {count(tar.files, 'file')}")
         if loose:
             with out.archive("_loose-files") as tar:
                 for n in loose:
@@ -182,7 +184,7 @@ VM definitions are in `libvirt/qemu`; copy one back with `virsh define name.xml`
             if vms:
                 tar.add_tree(vms, prefix="libvirt/")
                 parts.append("VM definitions")
-        return f"Saved {', '.join(parts)} ({tar.files} files)"
+        return f"Saved {', '.join(parts)} ({count(tar.files, 'file')})"
 
     @staticmethod
     def _summary(state) -> str:
@@ -241,4 +243,4 @@ class UnraidBoot(Module):
         self.test(ctx)
         with out.archive("unraid-boot") as tar:
             tar.add_tree(folder(ctx.cfg["path"]), exclude=ctx.cfg["exclude"].splitlines())
-        return f"Saved the boot drive ({tar.files} files)"
+        return f"Saved the boot drive ({count(tar.files, 'file')})"

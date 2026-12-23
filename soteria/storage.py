@@ -20,7 +20,7 @@ import re
 import shutil
 import tarfile
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 import zstandard
@@ -34,6 +34,11 @@ DATABASE_NAMES = (".db", ".sqlite", ".sqlite3", ".db-wal", ".sqlite-wal", ".sqli
 
 class Cancelled(Exception):
     pass
+
+
+def count(n: int, thing: str) -> str:
+    """'1 file', '2 files'."""
+    return f"{n} {thing}" if n == 1 else f"{n} {thing}s"
 
 
 def own(path: Path) -> None:
@@ -119,14 +124,18 @@ class Archive:
                 reader = _SteadyReader(f, info.size, sha, w.check)
                 self.tar.addfile(info, reader)
                 after = os.fstat(f.fileno())
-                if reader.short or (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
+                if reader.short:
+                    w.cut_short.append(name)
+                    w.changed.append(name)
+                    w.log.debug(f"{name} got shorter while it was being copied; the rest is filled with zeros")
+                elif (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
                     w.changed.append(name)
                     w.log.debug(f"{name} changed while it was being copied")
             w.count(name, sha.hexdigest())
         if not info.isdir():
             self.files += 1
             if self.files % 5000 == 0:
-                w.log.debug(f"{self.files} files added so far")
+                w.log.debug(f"{count(self.files, 'file')} added so far")
         return True
 
     def _forget_inode(self, path: Path) -> None:
@@ -196,6 +205,7 @@ class Writer:
         self.artifacts: list[dict] = []
         self.unreadable: list[str] = []
         self.changed: list[str] = []
+        self.cut_short: list[str] = []
         self.files = 0
         self.info: dict = {}
         self._print = hashlib.sha256()
@@ -210,7 +220,7 @@ class Writer:
 
     @property
     def changed_databases(self) -> list[str]:
-        return [n for n in self.changed if n.lower().endswith(DATABASE_NAMES)]
+        return [n for n in self.changed if n not in self.cut_short and n.lower().endswith(DATABASE_NAMES)]
 
     def _path(self, name: str) -> Path:
         safe = re.sub(r"[^A-Za-z0-9._ -]", "_", name).lstrip(".") or "backup"
@@ -248,10 +258,16 @@ class Writer:
                 stream = out
             tar = tarfile.open(fileobj=stream, mode="w|", format=tarfile.PAX_FORMAT, bufsize=CHUNK)
             arc = Archive(tar, self)
-            yield arc
-            tar.close()
-            if stream is not out:
-                stream.close()
+            try:
+                yield arc
+                tar.close()
+            except BaseException:
+                with suppress(Exception):
+                    tar.fileobj.close()
+                raise
+            finally:
+                if stream is not out:
+                    stream.close()
             f.flush()
             os.fsync(f.fileno())
         self._finish(path, out, arc.files)
@@ -259,11 +275,15 @@ class Writer:
     def _finish(self, path: Path, out: _HashingWriter, files: int) -> None:
         own(path)
         self.artifacts.append({"name": path.name, "size": out.size, "sha256": out.sha.hexdigest(), "files": files})
-        self.log.debug(f"Wrote {path.name}: {files} files, {out.size} bytes")
+        self.log.debug(f"Wrote {path.name}: {count(files, 'file')}, {out.size} bytes")
 
     @property
     def size(self) -> int:
         return sum(a["size"] for a in self.artifacts)
+
+    @property
+    def saved(self) -> int:
+        return sum(a["files"] for a in self.artifacts)
 
     def commit(self, version: str, status: str) -> Path:
         manifest = {
@@ -272,7 +292,7 @@ class Writer:
             "system": self.system,
             "created": time.time(),
             "status": status,
-            "files": sum(a["files"] for a in self.artifacts),
+            "files": self.saved,
             "size": self.size,
             "fingerprint": self.fingerprint,
             "info": self.info,

@@ -1,0 +1,27 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>soteria</Name>
+  <Repository>ghcr.io/hey-its-brian/soteria:latest</Repository>
+  <Registry>https://github.com/hey-its-brian/soteria/pkgs/container/soteria</Registry>
+  <Network>bridge</Network>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/hey-its-brian/soteria/issues</Support>
+  <Project>https://github.com/hey-its-brian/soteria</Project>
+  <Overview>Scheduled backups of settings, configs and appdata: Frigate, pfSense, Home Assistant, Pi-hole, Obsidian LiveSync, Unraid, GitHub and Brave bookmarks, in one DECK//OS style web page.</Overview>
+  <Category>Backup: Tools:</Category>
+  <WebUI>http://[IP]:[PORT:8484]/</WebUI>
+  <TemplateURL>https://raw.githubusercontent.com/hey-its-brian/soteria/main/unraid/soteria.xml</TemplateURL>
+  <Icon>https://raw.githubusercontent.com/hey-its-brian/soteria/main/unraid/icon.png</Icon>
+  <ExtraParams>--restart=unless-stopped</ExtraParams>
+  <Config Name="Web page port" Target="8484" Default="8484" Mode="tcp" Description="Port of the web page." Type="Port" Display="always" Required="true" Mask="false">8484</Config>
+  <Config Name="Settings" Target="/config" Default="/mnt/user/appdata/soteria" Mode="rw" Description="Soteria's own settings, log and saved logins." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/soteria</Config>
+  <Config Name="Backups" Target="/backups" Default="/mnt/user/backups/soteria" Mode="rw" Description="Where backups are stored. A folder on another machine is safer than one on this server." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/backups/soteria</Config>
+  <Config Name="Appdata" Target="/sources/appdata" Default="/mnt/user/appdata" Mode="ro" Description="Backed up by APPDATA. Read-only." Type="Path" Display="always" Required="false" Mask="false">/mnt/user/appdata</Config>
+  <Config Name="Boot drive" Target="/sources/boot" Default="/boot" Mode="ro" Description="Backed up by UNRAID CONFIG and UNRAID BOOT. Read-only." Type="Path" Display="always" Required="false" Mask="false">/boot</Config>
+  <Config Name="System information" Target="/sources/emhttp" Default="/var/local/emhttp" Mode="ro" Description="Used to write down which disk is in which slot. Read-only." Type="Path" Display="advanced" Required="false" Mask="false">/var/local/emhttp</Config>
+  <Config Name="VM definitions" Target="/sources/libvirt" Default="/etc/libvirt" Mode="ro" Description="Backed up by UNRAID CONFIG. Read-only." Type="Path" Display="advanced" Required="false" Mask="false">/etc/libvirt</Config>
+  <Config Name="Docker socket (optional)" Target="/var/run/docker.sock" Default="" Mode="rw" Description="Set to /var/run/docker.sock to let Soteria stop each container while its appdata is copied. This gives Soteria full control over Docker." Type="Path" Display="advanced" Required="false" Mask="false"></Config>
+  <Config Name="Time zone" Target="TZ" Default="America/New_York" Mode="" Description="Schedules use this time zone." Type="Variable" Display="always" Required="true" Mask="false">America/New_York</Config>
+  <Config Name="PUID" Target="PUID" Default="99" Mode="" Description="Owner of the backup files." Type="Variable" Display="advanced" Required="false" Mask="false">99</Config>
+  <Config Name="PGID" Target="PGID" Default="100" Mode="" Description="Group of the backup files." Type="Variable" Display="advanced" Required="false" Mask="false">100</Config>
+</Container>
