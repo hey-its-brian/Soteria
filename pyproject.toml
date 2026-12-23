@@ -23,6 +23,7 @@ line-length = 160
 select = ["E", "F", "I", "UP"]
 
 [tool.pytest.ini_options]
+pythonpath = ["."]
 testpaths = ["tests"]
 markers = ["live: needs real services, see tests/live/README.md"]
 addopts = "-m 'not live'"
