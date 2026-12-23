@@ -12,7 +12,7 @@ One web page that backs up the settings, configs and appdata of a home server on
 | Frigate | Config file, optionally `frigate.db` | Web address, or its config folder |
 | pfSense | Full `config.xml`, including the list of installed packages | SSH, with a password or Soteria's key |
 | Home Assistant | A full backup made by Home Assistant | Web address and access token, or its config folder |
-| Pi-hole 6 | Teleporter export | Web address and password |
+| Pi-hole 6 | Teleporter export, optionally Unbound's config | Web address and password, and SSH for Unbound |
 | Obsidian | The Self-hosted LiveSync database, and the vault as normal files (also when encrypted) | CouchDB address |
 | Unraid appdata | One archive per app folder | Mapped folder |
 | Unraid config | `/boot/config`, VM definitions, and a list of which disk is in which slot | Mapped folder |
