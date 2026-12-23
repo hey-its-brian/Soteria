@@ -87,9 +87,9 @@ class Archive:
         self.tar, self.writer = tar, writer
         self.files = 0
 
-    def add_bytes(self, name: str, data: bytes, mtime: float | None = None) -> None:
+    def add_bytes(self, name: str, data: bytes, mtime: float | None = None, mode: int = 0o640) -> None:
         info = tarfile.TarInfo(name)
-        info.size, info.mode, info.mtime = len(data), 0o640, int(mtime or time.time())
+        info.size, info.mode, info.mtime = len(data), mode, int(mtime or time.time())
         self.tar.addfile(info, io.BytesIO(data))
         self.writer.count(name, hashlib.sha256(data).hexdigest())
         self.files += 1
