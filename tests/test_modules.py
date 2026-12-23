@@ -30,8 +30,11 @@ def setup(app, sid, **cfg):
 
 
 class FakePfSense:
-    def __init__(self, export=XML):
-        self.export, self.token, self.forms, self.signed_in = export, 0, [], False
+    """Like the real one, a login lands on the user's first page, which for an admin is the dashboard."""
+
+    def __init__(self, export=XML, may_back_up=True):
+        self.export, self.may_back_up = export, may_back_up
+        self.token, self.forms, self.signed_in = 0, [], False
 
     def __call__(self, req):
         if req.method == "POST" and req.form.get("__csrf_magic") != f"tok{self.token}":
@@ -40,11 +43,17 @@ class FakePfSense:
         csrf = f"<input type='hidden' name='__csrf_magic' value=\"tok{self.token}\" />"
         if req.method == "POST" and req.form.get("login"):
             self.signed_in = (req.form.get("usernamefld"), req.form.get("passwordfld")) == ("admin", "pfsense-pw")
+            if self.signed_in:
+                return 302, "", {"Location": "/"}
         if not self.signed_in:
             return 200, csrf + '<input name="usernamefld"><input name="passwordfld">'
         if req.method == "POST" and req.form.get("download"):
             self.forms.append(req.form)
             return 200, self.export
+        if req.path != "/diag_backup.php":
+            return 200, csrf + "Dashboard"
+        if not self.may_back_up:
+            return 302, "", {"Location": "/"}
         return 200, csrf + '<select name="backuparea"></select>'
 
 
@@ -56,6 +65,20 @@ def test_pfsense_signs_in_and_downloads_the_config(app, serve):
     assert contents(app, result)["pfsense"] == {"config.xml": XML}
     (form,) = fw.forms
     assert form["donotbackuprrd"] == "yes" and form["backupdata"] == "yes" and "backupssh" not in form
+
+
+def test_pfsense_follows_a_redirect_to_another_address(app, serve):
+    fw = serve(FakePfSense())
+    front = serve(lambda req: (301, "", {"Location": fw + req.path}))
+    setup(app, "pfsense", url=front, password="pfsense-pw")
+    result = run(app, "pfsense")
+    assert result["status"] == "ok", result["message"]
+
+
+def test_pfsense_says_when_the_user_lacks_the_privilege(app, serve):
+    setup(app, "pfsense", url=serve(FakePfSense(may_back_up=False)), password="pfsense-pw")
+    result = run(app, "pfsense")
+    assert result["status"] == "failed" and "privilege" in result["message"]
 
 
 @pytest.mark.parametrize(

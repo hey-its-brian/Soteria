@@ -40,23 +40,30 @@ On a new firewall, check the interface assignments first: network card names may
     @staticmethod
     def _csrf(html: str) -> str:
         m = re.search(r"""name=['"]__csrf_magic['"]\s+value=['"]([^'"]+)""", html)
+        if "DNS Rebind" in html:
+            raise Problem("pfSense does not accept this name. Use its IP address instead.")
         if not m:
             raise Problem("This does not look like a pfSense web page. Check the address.")
         return m.group(1)
 
-    def _login(self, ctx, http) -> str:
-        """Sign in and return the CSRF token of the backup page."""
+    def _login(self, ctx, http) -> tuple[str, str]:
+        """Sign in. Returns the address of the backup page and its CSRF token."""
         c = ctx.cfg
-        page = "/diag_backup.php"
-        r = http.get(page)
-        r = http.post(page, data={
+        r = http.get("/diag_backup.php")
+        page = r.url  # not always the address we asked for: http:// is sent on to https://
+        # A good login answers with a redirect to the user's first page, which for
+        # an admin is the dashboard. So don't follow it, and open the backup page.
+        r = http.post(page, follow_redirects=False, data={
             "login": "Login", "usernamefld": c["user"], "passwordfld": c["password"], "__csrf_magic": self._csrf(r.text),
         })
-        if 'name="passwordfld"' in r.text or 'name="usernamefld"' in r.text:
-            raise Problem("pfSense refused the login. Check the user name and password.")
+        if not r.is_redirect:
+            if "usernamefld" in r.text:
+                raise Problem("pfSense refused the login. Check the user name and password.")
+            raise Problem(f"pfSense gave an unexpected answer to the login (HTTP {r.status_code})")
+        r = http.get(page)
         if "backuparea" not in r.text:
-            raise Problem("Signed in, but this user may not open Diagnostics > Backup & Restore.")
-        return self._csrf(r.text)
+            raise Problem("Signed in, but the backup page did not open. The user needs the 'Diagnostics: Backup & Restore' privilege.")
+        return str(page), self._csrf(r.text)
 
     def _http(self, ctx):
         return client(ctx, ctx.cfg["url"], ctx.cfg["verify"], follow_redirects=True)
@@ -92,14 +99,15 @@ On a new firewall, check the interface assignments first: network card names may
             data = self._ssh_config(ctx)
         else:
             with self._http(ctx) as http:
-                form = {"download": "download", "__csrf_magic": self._login(ctx, http)}
+                page, token = self._login(ctx, http)
+                form = {"download": "download", "__csrf_magic": token}
                 if not c["rrd"]:
                     form["donotbackuprrd"] = "yes"
                 if c["extra"]:
                     form["backupdata"] = "yes"
                 if c["ssh_keys"]:
                     form["backupssh"] = "yes"
-                r = http.post("/diag_backup.php", data=form, timeout=180)
+                r = http.post(page, data=form, timeout=180)
                 if r.status_code != 200:
                     raise Problem(f"pfSense did not return the config (HTTP {r.status_code})")
                 data = r.content
