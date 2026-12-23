@@ -1,11 +1,14 @@
 import json
 import os
 import subprocess
+from contextlib import contextmanager
+from types import SimpleNamespace
 
 import pytest
 from helpers import context, folders, run
 
 from soteria import dockerctl, storage
+from soteria.modules import pfsense
 from soteria.modules.base import Problem
 from soteria.modules.github import GitHub
 
@@ -29,42 +32,43 @@ def setup(app, sid, **cfg):
     app.save_config(sid, cfg)
 
 
-class FakePfSense:
-    def __init__(self, export=XML):
-        self.export, self.token, self.forms, self.signed_in = export, 0, [], False
+@pytest.fixture
+def firewall(monkeypatch):
+    """A stand-in for the SSH connection. `logins` lists the passwords used, "" for the key."""
+    fw = SimpleNamespace(export=XML, logins=[])
 
-    def __call__(self, req):
-        if req.method == "POST" and req.form.get("__csrf_magic") != f"tok{self.token}":
-            return 403, "CSRF check failed"
-        self.token += 1
-        csrf = f"<input type='hidden' name='__csrf_magic' value=\"tok{self.token}\" />"
-        if req.method == "POST" and req.form.get("login"):
-            self.signed_in = (req.form.get("usernamefld"), req.form.get("passwordfld")) == ("admin", "pfsense-pw")
-        if not self.signed_in:
-            return 200, csrf + '<input name="usernamefld"><input name="passwordfld">'
-        if req.method == "POST" and req.form.get("download"):
-            self.forms.append(req.form)
-            return 200, self.export
-        return 200, csrf + '<select name="backuparea"></select>'
+    @contextmanager
+    def ssh(ctx, host, port, user, password=""):
+        fw.logins.append(password)
+        yield
+
+    monkeypatch.setattr(pfsense, "ssh", ssh)
+    monkeypatch.setattr(pfsense, "ssh_run", lambda ctx, c, command: fw.export)
+    return fw
 
 
-def test_pfsense_signs_in_and_downloads_the_config(app, serve):
-    fw = FakePfSense()
-    setup(app, "pfsense", url=serve(fw), password="pfsense-pw", rrd=False, extra=True, ssh_keys=False)
+@pytest.mark.parametrize(("auth", "used"), [("password", "pw"), ("key", "")])
+def test_pfsense_saves_the_config(app, firewall, auth, used):
+    setup(app, "pfsense", host="fw", auth=auth, password="pw")
     result = run(app, "pfsense")
     assert result["status"] == "ok", result["message"]
     assert contents(app, result)["pfsense"] == {"config.xml": XML}
-    (form,) = fw.forms
-    assert form["donotbackuprrd"] == "yes" and form["backupdata"] == "yes" and "backupssh" not in form
+    assert firewall.logins == [used]
 
 
-@pytest.mark.parametrize(
-    ("password", "export"),
-    [("wrong", XML), ("pfsense-pw", XML[:60]), ("pfsense-pw", b"<html>error</html>")],
-    ids=["bad password", "truncated config", "not a config"],
-)
-def test_pfsense_problems_fail_the_run_and_save_nothing(app, serve, password, export):
-    setup(app, "pfsense", url=serve(FakePfSense(export)), password=password)
+@pytest.mark.parametrize("password", ["pw", ""], ids=["password", "key"])
+def test_pfsense_ssh_settings_from_the_first_version_still_work(app, firewall, password):
+    old = {"method": "ssh", "host": "fw", "user": "admin"} | ({"password": {"sealed": app.box.seal(password)}} if password else {})
+    app.db.update("systems", "id", "pfsense", config=json.dumps(old))
+    assert app.modules["pfsense"].missing(app.config("pfsense")) == []
+    assert run(app, "pfsense")["status"] == "ok"
+    assert firewall.logins == [password]
+
+
+@pytest.mark.parametrize("export", [XML[:60], b"<html>error</html>"], ids=["truncated config", "not a config"])
+def test_pfsense_problems_fail_the_run_and_save_nothing(app, firewall, export):
+    firewall.export = export
+    setup(app, "pfsense", host="fw", password="pw")
     assert run(app, "pfsense")["status"] == "failed"
     assert folders(app, "pfsense") == []
 

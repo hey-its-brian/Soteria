@@ -10,7 +10,7 @@ One web page that backs up the settings, configs and appdata of a home server on
 | System | What is saved | How it connects |
 | --- | --- | --- |
 | Frigate | Config file, optionally `frigate.db` | Web address, or its config folder |
-| pfSense | Full `config.xml`, including packages and DHCP leases | Web page, or SSH |
+| pfSense | Full `config.xml`, including the list of installed packages | SSH, with a password or Soteria's key |
 | Home Assistant | A full backup made by Home Assistant | Web address and access token, or its config folder |
 | Pi-hole 6 | Teleporter export | Web address and password |
 | Obsidian | The Self-hosted LiveSync database, and the vault as normal files (also when encrypted) | CouchDB address |

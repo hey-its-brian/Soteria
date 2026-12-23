@@ -38,7 +38,7 @@ __all__ = [
 class Field:
     key: str
     label: str
-    type: str = "text"  # text, password, number, bool, select, lines
+    type: str = "text"  # text, password, number, bool, select, lines, key (shows Soteria's SSH key)
     default: object = ""
     help: str = ""
     required: bool = False
@@ -92,6 +92,9 @@ class Module:
 
     def missing(self, cfg: dict) -> list[str]:
         return [f.label for f in self.active_fields(cfg) if f.required and cfg.get(f.key) in ("", None, [])]
+
+    def upgrade(self, stored: dict) -> None:
+        """Adjust settings that an older version of this module saved."""
 
     def test(self, ctx: Context) -> str:
         raise NotImplementedError
