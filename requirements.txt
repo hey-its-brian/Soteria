@@ -1,0 +1,9 @@
+croniter==8.0.1
+cryptography==50.0.1
+fastapi==0.168.4
+httpx==0.29.0
+paramiko==5.1.0
+tzdata==2026.6
+uvicorn==0.54.0
+websockets==17.4
+zstandard==0.26.0
