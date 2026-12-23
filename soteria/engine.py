@@ -57,6 +57,7 @@ class App:
     def config(self, sid: str) -> dict:
         """A system's settings with defaults filled in and passwords decrypted."""
         stored = json.loads(self.system(sid)["config"])
+        self.modules[sid].upgrade(stored)
         out = {}
         for f in self.modules[sid].fields:
             v = stored.get(f.key, f.default)

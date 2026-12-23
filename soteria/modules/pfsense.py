@@ -1,10 +1,6 @@
-import re
 import xml.etree.ElementTree as ET
 
-from .base import Field, Module, Problem, client, ssh, ssh_run
-
-WEB = {"method": "web"}
-SSH = {"method": "ssh"}
+from .base import Field, Module, Problem, ssh, ssh_run
 
 
 class PfSense(Module):
@@ -17,17 +13,14 @@ class PfSense(Module):
     cron = "10 2 * * *"
     keep_count = 30
     fields = [
-        Field("method", "Connect by", "select", "web", options=[["web", "The web page (recommended)"], ["ssh", "SSH"]]),
-        Field("url", "pfSense address", required=True, when=WEB, help="For example https://192.168.1.1"),
-        Field("host", "Host", required=True, when=SSH),
-        Field("port", "Port", "number", 22, when=SSH),
-        Field("user", "User name", default="admin", required=True,
-              help="For the web page, a user with only the 'Diagnostics: Backup & Restore' privilege is enough."),
-        Field("password", "Password", "password", help="With SSH, leave this empty to use Soteria's key (SETTINGS > SSH)."),
-        Field("verify", "Check certificate", "bool", False, when=WEB, help="pfSense's own certificate is self-signed, so this is off by default."),
-        Field("extra", "Include DHCP leases and captive portal data", "bool", True, when=WEB),
-        Field("ssh_keys", "Include the firewall's SSH host keys", "bool", True, when=WEB),
-        Field("rrd", "Include graph history (RRD)", "bool", False, when=WEB, help="Makes every backup larger, and different from the last one."),
+        Field("host", "pfSense address", required=True,
+              help="For example 192.168.1.1. Turn on SSH in pfSense under System > Advanced > Admin Access > Secure Shell."),
+        Field("port", "Port", "number", 22),
+        Field("user", "User name", default="admin", required=True),
+        Field("auth", "Sign in with", "select", "password", options=[["password", "Password"], ["key", "Soteria's SSH key"]]),
+        Field("password", "Password", "password", required=True, when={"auth": "password"}),
+        Field("public_key", "Soteria's key", "key", when={"auth": "key"},
+              help="In pfSense, open System > User Manager, edit the user, add this line to Authorized SSH Keys, and save."),
     ]
     restore = """\
 1. Unpack the archive. It holds `config.xml`.
@@ -37,39 +30,20 @@ class PfSense(Module):
 On a new firewall, check the interface assignments first: network card names may differ.
 """
 
-    @staticmethod
-    def _csrf(html: str) -> str:
-        m = re.search(r"""name=['"]__csrf_magic['"]\s+value=['"]([^'"]+)""", html)
-        if not m:
-            raise Problem("This does not look like a pfSense web page. Check the address.")
-        return m.group(1)
+    def upgrade(self, stored):
+        # Before "Sign in with" existed, an empty password meant the key.
+        if "auth" not in stored and stored.get("method") == "ssh":
+            stored["auth"] = "password" if stored.get("password") else "key"
 
-    def _login(self, ctx, http) -> str:
-        """Sign in and return the CSRF token of the backup page."""
+    def _config(self, ctx) -> bytes:
         c = ctx.cfg
-        page = "/diag_backup.php"
-        r = http.get(page)
-        r = http.post(page, data={
-            "login": "Login", "usernamefld": c["user"], "passwordfld": c["password"], "__csrf_magic": self._csrf(r.text),
-        })
-        if 'name="passwordfld"' in r.text or 'name="usernamefld"' in r.text:
-            raise Problem("pfSense refused the login. Check the user name and password.")
-        if "backuparea" not in r.text:
-            raise Problem("Signed in, but this user may not open Diagnostics > Backup & Restore.")
-        return self._csrf(r.text)
-
-    def _http(self, ctx):
-        return client(ctx, ctx.cfg["url"], ctx.cfg["verify"], follow_redirects=True)
-
-    def _ssh_config(self, ctx) -> bytes:
-        c = ctx.cfg
-        with ssh(ctx, c["host"], int(c["port"]), c["user"], c["password"]) as s:
+        with ssh(ctx, c["host"], int(c["port"]), c["user"], c["password"] if c["auth"] == "password" else "") as s:
             return ssh_run(ctx, s, "cat /cf/conf/config.xml")
 
     @staticmethod
     def _check(data: bytes) -> dict:
         if b"<pfsense>" not in data[:2000]:
-            raise Problem("The answer from pfSense is not a config file. The user may lack the backup privilege.")
+            raise Problem("The answer from pfSense is not a config file. Use the admin user.")
         try:
             root = ET.fromstring(data)
         except ET.ParseError as e:
@@ -79,30 +53,10 @@ On a new firewall, check the interface assignments first: network card names may
         return {"hostname": host, "config_version": root.findtext("version") or "", "packages": packages}
 
     def test(self, ctx):
-        if ctx.cfg["method"] == "ssh":
-            info = self._check(self._ssh_config(ctx))
-            return f"Connected to {info['hostname']}"
-        with self._http(ctx) as http:
-            self._login(ctx, http)
-        return "Signed in, and the backup page is available"
+        return f"Connected to {self._check(self._config(ctx))['hostname']}"
 
     def backup(self, ctx, out):
-        c = ctx.cfg
-        if c["method"] == "ssh":
-            data = self._ssh_config(ctx)
-        else:
-            with self._http(ctx) as http:
-                form = {"download": "download", "__csrf_magic": self._login(ctx, http)}
-                if not c["rrd"]:
-                    form["donotbackuprrd"] = "yes"
-                if c["extra"]:
-                    form["backupdata"] = "yes"
-                if c["ssh_keys"]:
-                    form["backupssh"] = "yes"
-                r = http.post("/diag_backup.php", data=form, timeout=180)
-                if r.status_code != 200:
-                    raise Problem(f"pfSense did not return the config (HTTP {r.status_code})")
-                data = r.content
+        data = self._config(ctx)
         info = self._check(data)
         out.info.update(info)
         with out.archive("pfsense") as tar:

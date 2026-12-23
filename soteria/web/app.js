@@ -411,6 +411,15 @@ async function system(id, tab) {
   };
 }
 
+/** Soteria's public SSH key, with a button to copy it. */
+function keyBox(key) {
+  const box = h("pre.key", key);
+  return [box, h("div", button("COPY", async () => {
+    try { await navigator.clipboard.writeText(key); toast("Copied"); }
+    catch { getSelection().selectAllChildren(box); toast("Selected. Press Cmd+C to copy."); }
+  }, "sm"))];
+}
+
 /** A form built from the fields a module declares. */
 function formFor(fields, config) {
   const values = { ...config }, touched = new Set(), el = h("div", { style: "display:grid;gap:20px" });
@@ -430,6 +439,8 @@ function formFor(fields, config) {
       input = h("input", { id, type: "password", autocomplete: "new-password", placeholder: stored[f.key] ? "Saved. Type to replace it." : "", oninput: (e) => { values[f.key] = e.target.value; touched.add(f.key); } });
       const clear = stored[f.key] && !f.required ? button("CLEAR", () => { input.value = ""; input.placeholder = "Will be removed when you save"; values[f.key] = ""; touched.add(f.key); }, "sm") : null;
       return [f, h("div.f", h("label", { for: id }, f.label), clear ? h("div.row", { style: "flex-wrap:nowrap" }, input, clear) : input, f.help && h("p.help", f.help))];
+    } else if (f.type === "key") {
+      return [f, h("div.f", h("span.lab", f.label), ...keyBox(values[f.key]), f.help && h("p.help", f.help))];
     } else {
       input = h("input", { id, type: f.type === "number" ? "number" : "text", spellcheck: "false", autocapitalize: "off", autocomplete: "off", value: values[f.key], oninput: (e) => { values[f.key] = e.target.value; touched.add(f.key); } });
     }
@@ -614,12 +625,8 @@ async function settings() {
     panel("ALERTS", form(saveAlerts, field("Tell me on", kind), alertRest),
       h("div", { style: "margin-top:14px" }, button("SAVE AND SEND A TEST", (b) => act(b, async () => { await saveAlerts(); const r = await api("POST", "notify/test"); toast(r.message, r.ok ? "ok" : "bad"); })))),
     panel("SSH", h("div", { style: "display:grid;gap:14px;max-width:900px" },
-      h("p", "Soteria signs in to the Mac, or to pfSense over SSH, with this key. Add this line to ", h("span", { class: "accent" }, "~/.ssh/authorized_keys"), " on that machine:"),
-      h("pre.key", C.ssh_key),
-      h("div", button("COPY", async () => {
-        try { await navigator.clipboard.writeText(C.ssh_key); toast("Copied"); }
-        catch { getSelection().selectAllChildren(document.querySelector("pre.key")); toast("Selected. Press Cmd+C to copy."); }
-      }, "sm")),
+      h("p", "Soteria can sign in to other machines with this key. For pfSense, the steps are on its SETUP tab. For the Mac, add this line to ", h("span", { class: "accent" }, "~/.ssh/authorized_keys"), " there:"),
+      ...keyBox(C.ssh_key),
       h("p", "Machines Soteria remembers:"), hosts)),
     panel("STYLE", h("div", { style: "display:grid;gap:18px" }, look, h("label.switch", fx, "Scanlines and text effects"))),
     panel("ACCOUNT", form(async () => { await api("POST", "password", { current: cur.value, new: neu.value }); cur.value = neu.value = ""; toast("Password changed"); }, field("Current password", cur), field("New password", neu)),

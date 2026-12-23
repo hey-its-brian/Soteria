@@ -218,6 +218,8 @@ def create(app_: App) -> FastAPI:
         for f in m.fields:
             if f.type == "password":  # passwords go in, and never come out
                 cfg[f.key] = bool(cfg[f.key])
+            elif f.type == "key":
+                cfg[f.key] = public_key(db, core.box)
         return view_system(sid) | {
             "fields": [f.as_dict() for f in m.fields], "config": cfg, "restore": m.restore,
             "keep_mode": s["keep_mode"], "keep_count": s["keep_count"], "keep_days": s["keep_days"],
